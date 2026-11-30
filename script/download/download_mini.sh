@@ -1,39 +1,47 @@
 #!/usr/bin/env bash
 # Usage: cd "$(git rev-parse --show-toplevel)" && script/download/download_mini.sh
+# Check existing files only: script/download/download_mini.sh --check_only
 # Paths are configured in script/download/set_env_var.sh.
 set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: script/download/download_mini.sh [--help]
+Usage: script/download/download_mini.sh [--check_only] [--help]
 
 Run 6 grouped steps in execution order: prepare the environment, download,
 validate, extract, check the results, and report disk usage for nuPlan
 mini, nuPlan maps, args.json, and model.pth.
 Each step prints a start message and a completion message on success.
 
+--check_only  Run only steps 5 and 6 on existing files, without environment
+              synchronization, downloads, or extraction.
+
 Paths come from script/download/set_env_var.sh. Requires an existing
 .venv, uv, wget, unzip, and sha256sum. The script runs uv sync --frozen
 before using Python's JSON validator. Downloads support resume;
-extraction skips existing files and preserves the ZIP archives.
+extraction skips existing files and preserves the ZIP archives. Mini
+databases are extracted directly into DIFFUSION_PLAN_DB_DIR, ignoring
+the ZIP's internal data/cache/mini directory hierarchy.
 EOF
 }
 
-case "$#" in
-0) ;;
-1)
-	if [[ "$1" == '--help' ]]; then
+CHECK_ONLY=false
+while [[ "$#" -gt 0 ]]; do
+	case "$1" in
+	--help)
 		usage
 		exit 0
-	fi
-	printf '错误：不支持的参数：%s\n' "$1" >&2
-	exit 2
-	;;
-*)
-	printf '错误：仅支持 --help，不接受其他参数。\n' >&2
-	exit 2
-	;;
-esac
+		;;
+	--check_only)
+		CHECK_ONLY=true
+		shift
+		;;
+	*)
+		printf '错误：不支持的参数：%s\n' "$1" >&2
+		exit 2
+		;;
+	esac
+done
 
 TOTAL_STEPS=6
 STEP_NUMBER=0
@@ -52,26 +60,30 @@ end_step() {
 trap 'printf "错误：步骤 [%s/%s]（%s）在第 %s 行执行失败。\n" "$STEP_NUMBER" "$TOTAL_STEPS" "$STEP_DESCRIPTION" "$LINENO" >&2' ERR
 
 # ----- workspace and environment configuration -----
-begin_step '准备环境与路径，检查可用磁盘空间'
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 WORKSPACE_ROOT="$(git rev-parse --show-toplevel)"
 cd -- "$WORKSPACE_ROOT"
 
-for tool in uv wget unzip sha256sum df du; do
-	if ! command -v "$tool" >/dev/null 2>&1; then
-		printf '错误：缺少命令：%s\n' "$tool" >&2
+if [[ "$CHECK_ONLY" == false ]]; then
+	begin_step '准备环境与路径，检查可用磁盘空间'
+	for tool in uv wget unzip sha256sum df du; do
+		if ! command -v "$tool" >/dev/null 2>&1; then
+			printf '错误：缺少命令：%s\n' "$tool" >&2
+			exit 1
+		fi
+	done
+
+	if [[ ! -f "$WORKSPACE_ROOT/.venv/bin/activate" ]]; then
+		printf '错误：缺少虚拟环境：%s/.venv/bin/activate\n' "$WORKSPACE_ROOT" >&2
 		exit 1
 	fi
-done
 
-if [[ ! -f "$WORKSPACE_ROOT/.venv/bin/activate" ]]; then
-	printf '错误：缺少虚拟环境：%s/.venv/bin/activate\n' "$WORKSPACE_ROOT" >&2
-	exit 1
+	source "$WORKSPACE_ROOT/.venv/bin/activate"
+	uv sync --frozen
+	export PYTHONPATH="$WORKSPACE_ROOT:${PYTHONPATH:-}"
+else
+	STEP_NUMBER=4
 fi
-
-source "$WORKSPACE_ROOT/.venv/bin/activate"
-uv sync --frozen
-export PYTHONPATH="$WORKSPACE_ROOT:${PYTHONPATH:-}"
 source "$WORKSPACE_ROOT/script/download/set_env_var.sh"
 # ----- workspace and environment configuration -----
 
@@ -83,30 +95,35 @@ MODEL_SHA256='7a441df91ebe1c912d8262010c40486da24f425f757e2b4228072e251ab67d45'
 NUPLAN_URL='https://motional-nuplan.s3.ap-northeast-1.amazonaws.com/public/nuplan-v1.1'
 MODEL_URL='https://huggingface.co/ZhengYinan2001/Diffusion-Planner/resolve/main'
 
-printf '下载目录：%s\n数据库目录：%s\n地图目录：%s\n模型目录：%s\n' \
-	"$DIFFUSION_PLAN_DOWNLOADS" "$DIFFUSION_PLAN_DB_DIR" \
-	"$NUPLAN_MAPS_ROOT" "$DIFFUSION_PLAN_OFFICIAL_MODEL"
-df -h "$DIFFUSION_PLAN_DOWNLOADS" "$NUPLAN_DATA_ROOT"
-end_step
+if [[ "$CHECK_ONLY" == false ]]; then
+	printf '下载目录：%s\n数据库目录：%s\n地图目录：%s\n模型目录：%s\n' \
+		"$DIFFUSION_PLAN_DOWNLOADS" "$DIFFUSION_PLAN_DB_DIR" \
+		"$NUPLAN_MAPS_ROOT" "$DIFFUSION_PLAN_OFFICIAL_MODEL"
+	df -h "$DIFFUSION_PLAN_DOWNLOADS" "$NUPLAN_DATA_ROOT"
+	end_step
 
-begin_step '下载数据集、地图和官方模型文件（支持断点续传）'
-wget -c --show-progress -O "$MINI_ZIP" "$NUPLAN_URL/nuplan-v1.1_mini.zip"
-wget -c --show-progress -O "$MAPS_ZIP" "$NUPLAN_URL/nuplan-maps-v1.0.zip"
-wget -c --show-progress -O "$MODEL_ARGS" "$MODEL_URL/args.json"
-wget -c --show-progress -O "$MODEL_WEIGHTS" "$MODEL_URL/model.pth"
-end_step
+	begin_step '下载数据集、地图和官方模型文件（支持断点续传）'
+	wget -c --show-progress -O "$MINI_ZIP" "$NUPLAN_URL/nuplan-v1.1_mini.zip"
+	wget -c --show-progress -O "$MAPS_ZIP" "$NUPLAN_URL/nuplan-maps-v1.0.zip"
+	wget -c --show-progress -O "$MODEL_ARGS" "$MODEL_URL/args.json"
+	wget -c --show-progress -O "$MODEL_WEIGHTS" "$MODEL_URL/model.pth"
+	end_step
 
-begin_step '校验 ZIP 完整性、模型 SHA-256 和 JSON 格式'
-unzip -tq "$MINI_ZIP"
-unzip -tq "$MAPS_ZIP"
-printf '%s  %s\n' "$MODEL_SHA256" "$MODEL_WEIGHTS" | sha256sum --check
-python -m json.tool "$MODEL_ARGS" >/dev/null
-end_step
+	begin_step '校验 ZIP 完整性、模型 SHA-256 和 JSON 格式'
+	unzip -tq "$MINI_ZIP"
+	unzip -tq "$MAPS_ZIP"
+	printf '%s  %s\n' "$MODEL_SHA256" "$MODEL_WEIGHTS" | sha256sum --check
+	python -m json.tool "$MODEL_ARGS" >/dev/null
+	end_step
 
-begin_step '解压数据集和地图（跳过已有文件，保留压缩包）'
-unzip -n "$MINI_ZIP" -d "$NUPLAN_DATA_ROOT"
-unzip -n "$MAPS_ZIP" -d "$NUPLAN_DATA_ROOT"
-end_step
+	begin_step '解压数据集和地图（跳过已有文件，保留压缩包）'
+	# -j strips the archive's internal path; the configured directory is final.
+	mkdir -p "$DIFFUSION_PLAN_DB_DIR"
+	unzip -n -j "$MINI_ZIP" 'data/cache/mini/*.db' -d "$DIFFUSION_PLAN_DB_DIR"
+	unzip -n "$MINI_ZIP" LICENSE -d "$NUPLAN_DATA_ROOT"
+	unzip -n "$MAPS_ZIP" -d "$NUPLAN_DATA_ROOT"
+	end_step
+fi
 
 begin_step '检查 64 个数据库、4 个城市地图及模型文件'
 shopt -s nullglob
@@ -165,4 +182,8 @@ end_step
 begin_step '统计下载包、数据和模型的磁盘占用'
 du -sh "$DIFFUSION_PLAN_DOWNLOADS" "$NUPLAN_DATA_ROOT" "$DIFFUSION_PLAN_OFFICIAL_MODEL"
 end_step
-printf '\n全部 %s 个步骤已完成。\n' "$TOTAL_STEPS"
+if [[ "$CHECK_ONLY" == true ]]; then
+	printf '\n第 5、6 步已完成。\n'
+else
+	printf '\n全部 %s 个步骤已完成。\n' "$TOTAL_STEPS"
+fi

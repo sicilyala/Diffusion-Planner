@@ -5,8 +5,12 @@ exp/*
 .vscode
 __pycache__/
 *.egg-info/
-ckpt/
+
 image*
-exp/
-cache/
-checkpoints/
+
+cache
+checkpoints
+downloads 
+data
+
+output
