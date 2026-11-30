@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import math
 import os
@@ -38,23 +38,69 @@ def read_connection(path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def readonly_sdk() -> Iterator[None]:
-    """Force the SDK's ordinary SQLite connections into explicit read-only mode."""
+    """Read source databases safely and handle nullable fields in the pinned SDK."""
+    from nuplan.common.maps.nuplan_map import (
+        lane,
+        roadblock,
+        roadblock_connector,
+        utils,
+    )
+    from nuplan.database.nuplan_db.lidar_pc import LidarPc
+
+    def matching_rows(elements: Any, column_label: str, desired_value: str) -> Any:
+        # Baseline paths belong to either a lane or a connector; the other ID is NULL.
+        valid = elements.loc[elements[column_label].notna()]
+        return valid.loc[valid[column_label].astype(int) == int(desired_value)]
+
+    def lidar_from_row(cls: type[LidarPc], row: sqlite3.Row) -> LidarPc:
+        keys = set(row.keys())
+        tokens: dict[str, Any] = {
+            key: row[key].hex() if key in keys and row[key] is not None else None
+            for key in (
+                "token",
+                "next_token",
+                "prev_token",
+                "ego_pose_token",
+                "lidar_token",
+                "scene_token",
+            )
+        }
+        return cls(
+            **tokens,
+            filename=row["filename"] if "filename" in keys else None,
+            timestamp=row["timestamp"] if "timestamp" in keys else None,
+        )
 
     def connect(database: str, *args: Any, **kwargs: Any) -> sqlite3.Connection:
         kwargs["uri"] = True
-        connection = CONNECT(Path(database).resolve().as_uri() + "?mode=ro", *args, **kwargs)
+        connection = CONNECT(
+            Path(database).resolve().as_uri() + "?mode=ro", *args, **kwargs
+        )
         connection.execute("PRAGMA query_only=ON")
         return connection
 
-    with patch("sqlite3.connect", connect):
+    with ExitStack() as stack:
+        stack.enter_context(patch("sqlite3.connect", connect))
+        stack.enter_context(
+            patch.object(LidarPc, "from_db_row", classmethod(lidar_from_row))
+        )
+        # These SDK modules import the helper by value, so patch their aliases too.
+        for module in (utils, lane, roadblock, roadblock_connector):
+            stack.enter_context(
+                patch.object(module, "get_all_rows_with_value", matching_rows)
+            )
         yield
 
 
 def write_json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
 
 
-def select_scenes(data_path: Path, seed: int, ratios: list[float]) -> list[dict[str, Any]]:
+def select_scenes(
+    data_path: Path, seed: int, ratios: list[float]
+) -> list[dict[str, Any]]:
     scenes: list[dict[str, Any]] = []
     files = sorted(data_path.glob("*.db"))
     if not files:
@@ -121,7 +167,9 @@ def select_scenes(data_path: Path, seed: int, ratios: list[float]) -> list[dict[
                     ),
                 )
             else:
-                scene["reason"] = "No anchor with 2 seconds history and 8 seconds future inside scene"
+                scene["reason"] = (
+                    "No anchor with 2 seconds history and 8 seconds future inside scene"
+                )
         offset += size
     return scenes
 
@@ -169,7 +217,9 @@ def check_npz(path: Path, model_args: argparse.Namespace) -> None:
     with np.load(path, allow_pickle=False) as data:
         for key, shape in shapes.items():
             if data[key].shape != shape or not np.isfinite(data[key]).all():
-                raise ValueError(f"Invalid {key}: expected {shape}, got {data[key].shape}")
+                raise ValueError(
+                    f"Invalid {key}: expected {shape}, got {data[key].shape}"
+                )
 
 
 def prepare(
@@ -197,7 +247,9 @@ def prepare(
         if scene["split"] not in names or scene["window"] is None:
             continue
         window = scene["window"]
-        city = "us-nv-las-vegas-strip" if scene["city"] == "las_vegas" else scene["city"]
+        city = (
+            "us-nv-las-vegas-strip" if scene["city"] == "las_vegas" else scene["city"]
+        )
         try:
             with readonly_sdk():
                 scenario = NuPlanScenario(
@@ -228,7 +280,10 @@ def prepare(
                     connection.close()
                 if {row[0].lower() for row in observed} != {scene["scene_token"]}:
                     raise ValueError("Sampled history/future crosses scene boundary")
-                if min(timestamps) < scene["scene_start_us"] or max(timestamps) > scene["scene_end_us"]:
+                if (
+                    min(timestamps) < scene["scene_start_us"]
+                    or max(timestamps) > scene["scene_end_us"]
+                ):
                     raise ValueError("Sampled timestamps outside scene")
                 processor.work([scenario])
             name = f"{city}_{window['token']}.npz"
@@ -253,7 +308,9 @@ def prepare(
     return names
 
 
-def model_arguments(args: argparse.Namespace, run: Path, config: dict[str, Any]) -> argparse.Namespace:
+def model_arguments(
+    args: argparse.Namespace, run: Path, config: dict[str, Any]
+) -> argparse.Namespace:
     from src.training.train_predictor import get_args as training_args
 
     return training_args(
@@ -287,7 +344,9 @@ def model_arguments(args: argparse.Namespace, run: Path, config: dict[str, Any])
 
 
 def get_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="nuPlan mini scene split and single-GPU training")
+    parser = argparse.ArgumentParser(
+        description="nuPlan mini scene split and single-GPU training"
+    )
     for name in ("work_space", "data_path", "map_path", "output_path"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--train_epochs", type=int, default=3)
@@ -297,7 +356,11 @@ def get_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=3407)
     parser.add_argument("--gpu_id", type=int, default=0)
     args = parser.parse_args()
-    if args.train_epochs < 2 or args.batch_size < 1 or min(args.num_workers, args.seed, args.gpu_id) < 0:
+    if (
+        args.train_epochs < 2
+        or args.batch_size < 1
+        or min(args.num_workers, args.seed, args.gpu_id) < 0
+    ):
         parser.error("Invalid integer option")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
         parser.error("Learning rate must be finite and positive")
@@ -310,7 +373,9 @@ def main() -> None:
     data_path = (root / args.data_path).resolve()
     map_path = (root / args.map_path).resolve()
     output = (root / args.output_path).resolve()
-    if not output.is_relative_to(root) or output.is_relative_to((root / "data").resolve()):
+    if not output.is_relative_to(root) or output.is_relative_to(
+        (root / "data").resolve()
+    ):
         raise ValueError("Output must be inside repository and outside source data")
     if not output.is_dir():
         raise ValueError("Run directory must be created by the Shell launcher")

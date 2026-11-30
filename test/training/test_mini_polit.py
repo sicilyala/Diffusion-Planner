@@ -113,11 +113,16 @@ def test_training_defaults_construct_model_without_guidance():
 
 def test_original_tensorboard_offline_wandb(tmp_path, monkeypatch):
     from argparse import Namespace
+    from unittest.mock import Mock
+
     import wandb
     from diffusion_planner.utils.tb_log import TensorBoardLogger
 
     for name in ("WANDB_CACHE_DIR", "WANDB_CONFIG_DIR", "WANDB_DATA_DIR"):
         monkeypatch.setenv(name, str(tmp_path / name))
+
+    termwarn = Mock(wraps=wandb.termwarn)
+    monkeypatch.setattr(wandb, "termwarn", termwarn)
 
     logger = TensorBoardLogger(
         "test", "", Namespace(use_wandb=False), None, str(tmp_path)
@@ -126,4 +131,7 @@ def test_original_tensorboard_offline_wandb(tmp_path, monkeypatch):
     logger.finish()
     assert wandb.run.settings.mode == "offline"
     wandb.finish()
+    assert not any(
+        "`resume` will be ignored" in str(call) for call in termwarn.call_args_list
+    )
     assert list((tmp_path / "tb").glob("events.out.tfevents.*"))
