@@ -57,7 +57,7 @@ def get_args():
     
     # DataLoader parameters
     parser.add_argument('--augment_prob', type=float, help='augmentation probability', default=0.5)
-    parser.add_argument('--normalization_file_path', default='normalization.json', help='filepath of normalizaiton.json', type=str)
+    parser.add_argument('--normalization_file_path', default='config/normalization.json', help='path to normalization JSON', type=str)
     parser.add_argument('--use_data_augment', default=True, type=boolean)
     parser.add_argument('--num_workers', default=4, type=int)
     parser.add_argument('--pin-mem', action='store_true', help='Pin CPU memory in DataLoader for more efficient (sometimes) transfer to GPU.')

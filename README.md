@@ -107,6 +107,56 @@ pip install -e .
 pip install -r requirements_torch.txt
 ```
 
+### Project Layout
+
+```text
+config/
+  normalization.json                        # State and observation normalization
+  nuplan_train.json                         # nuPlan training log selection
+script/
+  data_processing/data_process.sh           # Preprocess nuPlan training data
+  training/torch_run.sh                      # Launch distributed training
+  simulation/sim_diffusion_planner_runner.sh # Evaluate the planner
+  simulation/sim_guidance_demo.sh            # Run the guidance demo
+src/
+  data_processing/data_process.py            # Data preprocessing entry point
+  training/train_predictor.py                # Model training entry point
+  main.py                                   # Initial project entry point
+  diffusion_planner/
+    data_process/                           # Agent, ego, map and scenario processing
+    model/                                  # Network, diffusion and guidance modules
+    planner/                                # nuPlan planner integration
+    config/                                 # Hydra planner and scenario configurations
+    utils/                                  # Dataset, normalization and training utilities
+    loss.py                                 # Training loss
+    train_epoch.py                          # Training epoch implementation
+setup.py                                    # Package installation entry point
+```
+
+The installed package remains `diffusion_planner`; Python imports and Hydra
+`pkg://diffusion_planner.config` paths are unchanged. Reinstall the editable
+package after updating an existing checkout so it points to `src/`. Installation
+includes the planner's subpackages and YAML configurations.
+
+Run the commands below from the repository root with the project environment
+activated. The Shell launchers set their working directory to the repository
+root and add `src/` to `PYTHONPATH`. Relative data, checkpoint and output paths
+therefore keep their original meaning. JSON inputs are stored in
+`config/normalization.json` and `config/nuplan_train.json`; `run_nuboard.ipynb`
+remains in the repository root. Preprocessing writes its generated training-file
+list to `config/diffusion_planner_training.json`; use that path for
+`TRAIN_SET_LIST_PATH` in the training launcher, or `--train_set_list` when running
+the training module directly. The training module defaults
+`--normalization_file_path` to `config/normalization.json`.
+
+For direct Python execution after installing the package, use modules:
+
+```bash
+python -m src.data_processing.data_process --help
+python -m src.training.train_predictor --help
+python -m src.main
+```
+
 ### Closed-loop Evaluation
 - Download the model checkpoint from [Huggingface](https://huggingface.co/ZhengYinan2001/Diffusion-Planner) repository. Download, two files under `checkpoints` directory. 
 ```bash
@@ -115,10 +165,10 @@ wget -P ./checkpoints https://huggingface.co/ZhengYinan2001/Diffusion-Planner/re
 wget -P ./checkpoints https://huggingface.co/ZhengYinan2001/Diffusion-Planner/resolve/main/model.pth
 ```
 - Run the simulation
-1. Set up configuration in sim_diffusion_planner_runner.sh.
+1. Set up configuration in `script/simulation/sim_diffusion_planner_runner.sh`.
 2. Run
 ```bash 
-bash sim_diffusion_planner_runner.sh
+bash script/simulation/sim_diffusion_planner_runner.sh
 ```
 - Visualize the results
 1. Set up configuration in run_nuboard.ipynb.
@@ -126,25 +176,23 @@ bash sim_diffusion_planner_runner.sh
 
 ### Classifer Guidance Demo
 
-1. Set up configuration in sim_diffusion_planner_runner.sh.
+1. Set up configuration in `script/simulation/sim_guidance_demo.sh`.
 2. Run
 
 ```bash
-bash sim_guidance_demo.sh
+bash script/simulation/sim_guidance_demo.sh
 ```
 
-Further detail see [Classifier Guidance Doc](diffusion_planner/model/guidance/documentation_guidance.md)
+Further detail see [Classifier Guidance Doc](src/diffusion_planner/model/guidance/documentation_guidance.md)
 
 ### Training
 - Preprocess the training data
 ```bash
-chmod +x data_process.sh
-./data_process.sh
+bash script/data_processing/data_process.sh
 ```
 - Run the training code
 ```bash
-chmod +x torch_run.sh
-./torch_run.sh
+bash script/training/torch_run.sh
 ```
 
 ## To Do List

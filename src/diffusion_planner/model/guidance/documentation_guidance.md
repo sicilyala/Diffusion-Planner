@@ -2,7 +2,7 @@
 
 ## Create your own guidance function
 
-1. Create ``diffusion_planner/model/guidance/<my_guidance>.py``
+1. Create ``src/diffusion_planner/model/guidance/<my_guidance>.py``
 
 ```python
 def my_guidance_fn(x, t, cond, inputs) -> torch.Tensor:
@@ -11,10 +11,10 @@ def my_guidance_fn(x, t, cond, inputs) -> torch.Tensor:
     return reward
 ```
 
-2. Add ``<my_guidance_fn>`` in ``diffusion_planner/model/guidance/guidance_wrapper.py``
+2. Add ``<my_guidance_fn>`` in ``src/diffusion_planner/model/guidance/guidance_wrapper.py``
 
 ```python
-# diffusion_planner/model/guidance/guidance_wrapper.py
+# src/diffusion_planner/model/guidance/guidance_wrapper.py
 
 ...
 
@@ -33,5 +33,5 @@ class GuidanceWrapper:
 ...
 ```
 
-3. Run ``sim_guidance_demo.sh``
+3. Configure and run ``bash script/simulation/sim_guidance_demo.sh`` from the repository root.
 4. Enjoy.

@@ -1,0 +1,11 @@
+export DIFFUSION_PLAN_WORK="$HOME/Research/Diffusion-Planner"
+export DIFFUSION_PLAN_DOWNLOADS="$DIFFUSION_PLAN_WORK/downloads"
+export DIFFUSION_PLAN_OFFICIAL_MODEL="$DIFFUSION_PLAN_WORK/checkpoints/official"
+
+export NUPLAN_DATA_ROOT="$HOME/Opendata/nuPlan"
+export DIFFUSION_PLAN_DB_DIR="$NUPLAN_DATA_ROOT/data/cache/mini"
+export NUPLAN_MAPS_ROOT="$NUPLAN_DATA_ROOT/maps"
+
+mkdir -p "$DIFFUSION_PLAN_DOWNLOADS"
+mkdir -p "$NUPLAN_DATA_ROOT"
+mkdir -p "$DIFFUSION_PLAN_OFFICIAL_MODEL"

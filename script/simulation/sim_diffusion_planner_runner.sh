@@ -1,3 +1,12 @@
+#!/usr/bin/env bash
+# Usage: bash script/simulation/sim_diffusion_planner_runner.sh
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+WORKSPACE_ROOT="$(git rev-parse --show-toplevel)"
+cd -- "$WORKSPACE_ROOT"
+export PYTHONPATH="$WORKSPACE_ROOT/src:$WORKSPACE_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 export HYDRA_FULL_ERROR=1
 
@@ -15,27 +24,32 @@ export NUPLAN_EXP_ROOT="REPLACE_WITH_EXP_DIR" # nuplan experiment absolute path 
 #   - "test14-random"
 #   - "test14-hard"
 #   - "val14"
-SPLIT="val14-collision"  # e.g., "val14"
+SPLIT="REPLACE_WITH_SPLIT"  # e.g., "val14"
 
 # Challenge type
 # Options: 
 #   - "closed_loop_nonreactive_agents"
 #   - "closed_loop_reactive_agents"
-CHALLENGE="closed_loop_nonreactive_agents"  # e.g., "closed_loop_nonreactive_agents"
+CHALLENGE="REPLACE_WITH_CHALLENGE"  # e.g., "closed_loop_nonreactive_agents"
 ###################################
 
-BRANCH_NAME=collision
+
+BRANCH_NAME=diffusion_planner_release
 ARGS_FILE=./checkpoints/args.json
 CKPT_FILE=./checkpoints/model.pth
-SCENARIO_BUILDER="nuplan"
 
+if [ "$SPLIT" == "val14" ]; then
+    SCENARIO_BUILDER="nuplan"
+else
+    SCENARIO_BUILDER="nuplan_challenge"
+fi
 echo "Processing $CKPT_FILE..."
 FILENAME=$(basename "$CKPT_FILE")
 FILENAME_WITHOUT_EXTENSION="${FILENAME%.*}"
 
-PLANNER=diffusion_planner_guidance
+PLANNER=diffusion_planner
 
-sudo -E /data/anaconda3/envs/nuplan/bin/python $NUPLAN_DEVKIT_ROOT/nuplan/planning/script/run_simulation.py \
+python -m nuplan.planning.script.run_simulation \
     +simulation=$CHALLENGE \
     planner=$PLANNER \
     planner.diffusion_planner.config.args_file=$ARGS_FILE \

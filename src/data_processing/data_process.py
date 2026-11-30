@@ -60,7 +60,7 @@ if __name__ == "__main__":
     db_files = None
 
     # Only preprocess the training data
-    with open('./nuplan_train.json', "r", encoding="utf-8") as file:
+    with open('./config/nuplan_train.json', "r", encoding="utf-8") as file:
         log_names = json.load(file)
 
     map_version = "nuplan-maps-v1.0"    
@@ -79,7 +79,7 @@ if __name__ == "__main__":
     npz_files = [f for f in os.listdir(args.save_path) if f.endswith('.npz')]
 
     # Save the list to a JSON file
-    with open('./diffusion_planner_training.json', 'w') as json_file:
+    with open('./config/diffusion_planner_training.json', 'w') as json_file:
         json.dump(npz_files, json_file, indent=4)
 
     print(f"Saved {len(npz_files)} .npz file names")
