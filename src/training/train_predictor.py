@@ -18,6 +18,7 @@ from diffusion_planner.utils import ddp
 
 from diffusion_planner.train_epoch import train_epoch
 
+
 def boolean(v):
     if isinstance(v, bool):
         return v
@@ -28,10 +29,14 @@ def boolean(v):
     else:
         raise argparse.ArgumentTypeError('Boolean value expected.')
 
-def get_args():
+
+def get_args(argv=None):
     # Arguments
     parser = argparse.ArgumentParser(description='Training')
-    parser.add_argument('--name', type=str, help='log name (default: "diffusion-planner-training")', default="diffusion-planner-training")
+    parser.set_defaults(guidance_fn=None)
+    parser.add_argument(
+        '--name', type=str, help='log name (default: "diffusion-planner-training")', default="diffusion-planner-training"
+    )
     parser.add_argument('--save_dir', type=str, help='save dir for model ckpt', default=".")
 
     # Data
@@ -54,16 +59,20 @@ def get_args():
     parser.add_argument('--route_len', type=int, help='number of route lane point', default=20)
     parser.add_argument('--route_state_dim', type=int, help='state dim for route lane point', default=12)
     parser.add_argument('--route_num', type=int, help='number of route lanes', default=25)
-    
+
     # DataLoader parameters
     parser.add_argument('--augment_prob', type=float, help='augmentation probability', default=0.5)
-    parser.add_argument('--normalization_file_path', default='config/normalization.json', help='path to normalization JSON', type=str)
+    parser.add_argument(
+        '--normalization_file_path', default='config/normalization.json', help='path to normalization JSON', type=str
+    )
     parser.add_argument('--use_data_augment', default=True, type=boolean)
     parser.add_argument('--num_workers', default=4, type=int)
-    parser.add_argument('--pin-mem', action='store_true', help='Pin CPU memory in DataLoader for more efficient (sometimes) transfer to GPU.')
+    parser.add_argument(
+        '--pin-mem', action='store_true', help='Pin CPU memory in DataLoader for more efficient (sometimes) transfer to GPU.'
+    )
     parser.add_argument('--no-pin-mem', action='store_false', dest='pin_mem', help='')
     parser.set_defaults(pin_mem=True)
-    
+
     # Training
     parser.add_argument('--seed', type=int, help='fix random seed', default=3407)
     parser.add_argument('--train_epochs', type=int, help='epochs of training', default=500)
@@ -85,7 +94,13 @@ def get_args():
     parser.add_argument('--decoder_depth', type=int, help='number of decoding layers', default=3)
     parser.add_argument('--num_heads', type=int, help='number of multi-head', default=6)
     parser.add_argument('--hidden_dim', type=int, help='hidden dimension', default=192)
-    parser.add_argument('--diffusion_model_type', type=str, help='type of diffusion model [x_start, score]', choices=['score', 'x_start'], default='x_start')
+    parser.add_argument(
+        '--diffusion_model_type',
+        type=str,
+        help='type of diffusion model [x_start, score]',
+        choices=['score', 'x_start'],
+        default='x_start',
+    )
 
     # decoder
     parser.add_argument('--predicted_neighbor_num', type=int, help='number of neighbor agents to predict', default=10)
@@ -98,14 +113,15 @@ def get_args():
     parser.add_argument('--ddp', default=True, type=boolean, help='use ddp or not')
     parser.add_argument('--port', default='22323', type=str, help='port')
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     args.state_normalizer = StateNormalizer.from_json(args)
     args.observation_normalizer = ObservationNormalizer.from_json(args)
-    
+
     return args
 
-def model_training(args):
+
+def model_training(args, *, epoch_end_callback=None):
 
     # init ddp
     global_rank, rank, _ = ddp.ddp_setup_universal(True, args)
@@ -121,6 +137,7 @@ def model_training(args):
             save_path = args.resume_model_path
         else:
             from datetime import datetime
+
             time = datetime.now()
             time = time.strftime("%Y-%m-%d-%H:%M:%S")
 
@@ -129,9 +146,12 @@ def model_training(args):
 
         # Save args
         args_dict = vars(args)
-        args_dict = {k: v if not isinstance(v, (StateNormalizer, ObservationNormalizer)) else v.to_dict() for k, v in args_dict.items() }
+        args_dict = {
+            k: v if not isinstance(v, (StateNormalizer, ObservationNormalizer)) else v.to_dict() for k, v in args_dict.items()
+        }
 
         from mmengine.fileio import dump
+
         dump(args_dict, os.path.join(save_path, 'args.json'), file_format='json', indent=4)
     else:
         save_path = None
@@ -142,13 +162,22 @@ def model_training(args):
     # training parameters
     train_epochs = args.train_epochs
     batch_size = args.batch_size
-    
+
     # set up data loaders
     aug = StatePerturbation(augment_prob=args.augment_prob, device=args.device) if args.use_data_augment else None
-    train_set = DiffusionPlannerData(args.train_set, args.train_set_list, args.agent_num, args.predicted_neighbor_num, args.future_len)
+    train_set = DiffusionPlannerData(
+        args.train_set, args.train_set_list, args.agent_num, args.predicted_neighbor_num, args.future_len
+    )
     train_sampler = DistributedSampler(train_set, num_replicas=ddp.get_world_size(), rank=global_rank, shuffle=True)
-    train_loader = DataLoader(train_set, sampler=train_sampler, batch_size=batch_size//ddp.get_world_size(), num_workers=args.num_workers, pin_memory=args.pin_mem, drop_last=True)
-   
+    train_loader = DataLoader(
+        train_set,
+        sampler=train_sampler,
+        batch_size=batch_size // ddp.get_world_size(),
+        num_workers=args.num_workers,
+        pin_memory=args.pin_mem,
+        drop_last=True,
+    )
+
     if global_rank == 0:
         print("Dataset Prepared: {} train data\n".format(len(train_set)))
 
@@ -168,7 +197,7 @@ def model_training(args):
             decay=0.999,
             device=args.device,
         )
-    
+
     if global_rank == 0:
         print("Model Params: {}".format(sum(p.numel() for p in ddp.get_model(diffusion_planner, args.ddp).parameters())))
 
@@ -180,13 +209,15 @@ def model_training(args):
 
     if args.resume_model_path is not None:
         print(f"Model loaded from {args.resume_model_path}")
-        diffusion_planner, optimizer, scheduler, init_epoch, wandb_id, model_ema = resume_model(args.resume_model_path, diffusion_planner, optimizer, scheduler, model_ema, args.device)
+        diffusion_planner, optimizer, scheduler, init_epoch, wandb_id, model_ema = resume_model(
+            args.resume_model_path, diffusion_planner, optimizer, scheduler, model_ema, args.device
+        )
     else:
         init_epoch = 0
         wandb_id = None
 
     # logger
-    wandb_logger = Logger(args.name, args.notes, args, wandb_resume_id=wandb_id, save_path=save_path, rank=global_rank) 
+    wandb_logger = Logger(args.name, args.notes, args, wandb_resume_id=wandb_id, save_path=save_path, rank=global_rank)
 
     if args.ddp:
         torch.distributed.barrier()
@@ -196,25 +227,37 @@ def model_training(args):
         if global_rank == 0:
             print(f"Epoch {epoch+1}/{train_epochs}")
         train_loss, train_total_loss = train_epoch(train_loader, diffusion_planner, optimizer, args, model_ema, aug)
-        
-
 
         if global_rank == 0:
             lr_dict = {'lr': optimizer.param_groups[0]['lr']}
-            wandb_logger.log_metrics({f"train_loss/{k}": v for k, v in train_loss.items()}, step=epoch+1)
-            wandb_logger.log_metrics({f"lr/{k}": v for k, v in lr_dict.items()}, step=epoch+1)
+            wandb_logger.log_metrics({f"train_loss/{k}": v for k, v in train_loss.items()}, step=epoch + 1)
+            wandb_logger.log_metrics({f"lr/{k}": v for k, v in lr_dict.items()}, step=epoch + 1)
 
-            if (epoch+1) % args.save_utd == 0:
+            if epoch_end_callback is not None:
+                epoch_end_callback(
+                    epoch=epoch,
+                    model=diffusion_planner,
+                    ema=model_ema,
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    logger=wandb_logger,
+                    losses=train_loss,
+                    args=args,
+                )
+            elif (epoch + 1) % args.save_utd == 0:
                 # save model at the end of epoch
-                save_model(diffusion_planner, optimizer, scheduler, save_path, epoch, train_total_loss, wandb_logger.id, model_ema.ema)
+                save_model(
+                    diffusion_planner, optimizer, scheduler, save_path, epoch, train_total_loss, wandb_logger.id, model_ema.ema
+                )
                 print(f"Model saved in {save_path}\n")
 
         scheduler.step()
         train_sampler.set_epoch(epoch + 1)
 
+
 if __name__ == "__main__":
 
     args = get_args()
-    
+
     # Run
     model_training(args)

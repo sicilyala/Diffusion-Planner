@@ -41,7 +41,7 @@ def get_epoch_mean_loss(epoch_loss):
 
     return epoch_mean_loss
 
-def save_model(model, optimizer, scheduler, save_path, epoch, train_loss, wandb_id, ema):
+def save_model(model, optimizer, scheduler, save_path, epoch, train_loss, wandb_id, ema, *, filename=None):
     """
     save the model to path
     """
@@ -55,8 +55,11 @@ def save_model(model, optimizer, scheduler, save_path, epoch, train_loss, wandb_
 
     with io.BytesIO() as f:
         torch.save(save_model, f)
-        fileio.put(f.getvalue(), f'{save_path}/model_epoch_{epoch+1}_trainloss_{train_loss:.4f}.pth')
-        fileio.put(f.getvalue(), f"{save_path}/latest.pth")
+        if filename is None:
+            fileio.put(f.getvalue(), f'{save_path}/model_epoch_{epoch+1}_trainloss_{train_loss:.4f}.pth')
+            fileio.put(f.getvalue(), f"{save_path}/latest.pth")
+        else:
+            fileio.put(f.getvalue(), f"{save_path}/{filename}")
 
 def resume_model(path: str, model, optimizer, scheduler, ema, device):
     """
