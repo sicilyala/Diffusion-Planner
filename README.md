@@ -190,7 +190,9 @@ contain usable samples before the dataset is complete; batch size is checked
 by training. Without `--output_path`, preprocessing creates
 `output/data_processing/prepare_mini/YYYYMMDD_HHMMSS`.
 
-Mini Pilot requires `--dataset_path`. It reads the completed dataset without
+Mini Pilot defaults to `output/data_processing/prepare_mini/20261201_095419`.
+A nonempty `DATASET_PATH` environment variable overrides that default;
+`--dataset_path` overrides both. It reads the completed dataset without
 changing it or opening the source databases or maps. It rejects missing samples,
 incomplete datasets, and feature dimensions that do not match the model. It does
 not run preprocessing. The same dataset can be used for several training runs.

@@ -13,6 +13,7 @@ def launcher(tmp_path):
     root = tmp_path / "checkout with spaces"
     root.mkdir()
     (root / "dataset").mkdir()
+    (root / "output/data_processing/prepare_mini/20261201_095419").mkdir(parents=True)
     subprocess.run(["git", "init", "--quiet", str(root)], check=True)
     entry = root / "mini_polit.sh"
     shutil.copyfile(
@@ -31,6 +32,7 @@ def launcher(tmp_path):
         path.write_text("#!/usr/bin/env bash\n" + body)
         path.chmod(0o755)
     env = dict(os.environ, PATH=str(binary) + ":" + os.environ["PATH"])
+    env.pop("DATASET_PATH", None)
     return root, entry, env
 
 
@@ -68,7 +70,7 @@ def test_default_output_created_once_by_shell(launcher, epochs):
     root, entry, env = launcher
     options = [] if epochs is None else ["--train_epochs", str(epochs)]
     result = subprocess.run(
-        ["bash", str(entry), "--dataset_path", "dataset", *options],
+        ["bash", str(entry), *options],
         cwd=root,
         env=env,
         text=True,
@@ -80,13 +82,16 @@ def test_default_output_created_once_by_shell(launcher, epochs):
     assert len(runs[0].name) == 15
     assert (runs[0] / "run.log").read_text() == result.stdout
     assert f"--output_path\n{runs[0]}\n" in result.stdout
+    assert (
+        f"--dataset_path\n{root / 'output/data_processing/prepare_mini/20261201_095419'}\n"
+        in result.stdout
+    )
     assert f"--train_epochs\n{200 if epochs is None else epochs}\n" in result.stdout
 
 
 @pytest.mark.parametrize(
     "options",
     [
-        [],
         ["--data_path", "raw"],
         ["--dataset_path"],
         ["--work_space", "."],
@@ -104,7 +109,7 @@ def test_invalid_options_fail_before_environment_setup(launcher, options):
     )
     assert result.returncode == 2
     assert "activation" not in result.stdout
-    assert not (root / "output").exists()
+    assert not (root / "output/training").exists()
 
 
 def test_output_cannot_write_into_input_dataset(launcher):

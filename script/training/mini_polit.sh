@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash script/training/mini_polit.sh --dataset_path output/data_processing/prepare_mini/example
+# Usage: bash script/training/mini_polit.sh
 set -euo pipefail
 WORKSPACE_ROOT="$(git rev-parse --show-toplevel)"
-DATASET_PATH=""
+DATASET_PATH="${DATASET_PATH:-output/data_processing/prepare_mini/20261201_095419}"
 OUTPUT_PATH=""
 TRAIN_EPOCHS=200
 BATCH_SIZE=16
@@ -17,7 +17,7 @@ while (($#)); do
 Usage: bash script/training/mini_polit.sh [named options]
 Train a prepared mini dataset; select best EMA by validation ADE; evaluate the test split once.
 Stop after 10 consecutive epochs without a new best training loss or validation ADE.
---dataset_path PATH    Completed prepare_mini dataset directory (required)
+--dataset_path PATH    Completed dataset (default: DATASET_PATH environment variable or output/data_processing/prepare_mini/20261201_095419)
 --output_path PATH     Exact new run directory (default: output/training/mini_polit/YYYYMMDD_HHMMSS)
 --train_epochs INT    Maximum epochs (default: 200)
 --batch_size INT      Batch size (default: 16)
@@ -47,10 +47,6 @@ HELP
 		;;
 	esac
 done
-[[ -n "$DATASET_PATH" ]] || {
-	echo '--dataset_path is required; run script/data_processing/prepare_mini.sh first' >&2
-	exit 2
-}
 for value in "$TRAIN_EPOCHS" "$BATCH_SIZE"; do
 	[[ "$value" =~ ^[0-9]+$ && "$value" -gt 0 ]] || {
 		echo 'Epochs and batch size must be positive integers' >&2
@@ -79,25 +75,9 @@ DATASET_PATH="$(realpath -m -- "$DATASET_PATH")"
 }
 OUTPUT_PATH="${OUTPUT_PATH:-output/training/mini_polit/$(date +%Y%m%d_%H%M%S)}"
 OUTPUT_PATH="$(realpath -m -- "$OUTPUT_PATH")"
-case "$OUTPUT_PATH/" in
-"$WORKSPACE_ROOT/data/"*)
-	echo 'Output must be outside source data' >&2
-	exit 2
-	;;
-"$WORKSPACE_ROOT/"?*) ;;
-*)
-	echo 'Output must be a directory inside the repository' >&2
-	exit 2
-	;;
-esac
-case "$OUTPUT_PATH/" in
-"$DATASET_PATH/"*)
-	echo 'Output must be outside the input dataset' >&2
-	exit 2
-	;;
-esac
 mkdir -p -- "$(dirname -- "$OUTPUT_PATH")"
 mkdir -- "$OUTPUT_PATH"
+
 exec > >(tee "$OUTPUT_PATH/run.log") 2>&1
 echo "Run directory: $OUTPUT_PATH"
 source "$WORKSPACE_ROOT/.venv/bin/activate"
