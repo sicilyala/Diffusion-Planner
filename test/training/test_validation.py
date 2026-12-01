@@ -77,6 +77,65 @@ def test_save_model_default_and_single_filename(tmp_path):
     assert [p.name for p in target.iterdir()] == ["best.pth"]
 
 
+def test_best_ema_reloads_and_test_uses_separate_split(
+    prepared_dataset, tmp_path, monkeypatch
+):
+    import json
+    from src.training import validation
+    from diffusion_planner.model import diffusion_planner
+
+    dataset, _ = prepared_dataset
+
+    class ZeroModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.register_buffer("value", torch.tensor(0.0))
+
+        def forward(self, inputs):
+            size = inputs["ego_current_state"].shape[0]
+            return {}, {"prediction": torch.zeros(size, 1, 80, 4) + self.value}
+
+    args = Namespace(
+        device="cpu",
+        observation_normalizer=lambda x: x,
+        agent_num=32,
+        predicted_neighbor_num=10,
+        future_len=80,
+        batch_size=2,
+        num_workers=0,
+        seed=12,
+    )
+    run = tmp_path / "run"
+    run.mkdir()
+    selector = validation.BestValidation(run, args, dataset_path=dataset)
+    assert selector.loader.dataset.data_dir == str(dataset / "samples")
+    assert selector.loader.drop_last is False
+    selector.best = dict(epoch=2, validation=dict(ade=0.0, fde=0.0))
+    torch.save(
+        dict(
+            model={"value": torch.tensor(9.0)},
+            ema_state_dict={"value": torch.tensor(0.0)},
+            epoch=2,
+        ),
+        run / "checkpoints/best.pth",
+    )
+    monkeypatch.setattr(
+        diffusion_planner, "Diffusion_Planner", lambda args: ZeroModel()
+    )
+    spy = Mock(wraps=validation.evaluate)
+    monkeypatch.setattr(validation, "evaluate", spy)
+    assert selector.verify(args)["best_epoch"] == 2
+    result = selector.test(args)
+    assert result["ade"] == result["fde"] == 0.0
+    assert result["samples"] == 1
+    assert result["test_seed"] == 15
+    assert result["best_epoch"] == 2
+    assert result == json.loads((run / "test_metrics.json").read_text())
+    assert spy.call_count == 2
+    assert spy.call_args_list[0].args[3] == 14
+    assert spy.call_args_list[1].args[1].dataset.data_list == ["test.npz"]
+
+
 def test_original_training_defaults_and_callback(monkeypatch, tmp_path):
     from src.training import train_predictor as entry
     import json
@@ -122,18 +181,24 @@ def test_original_training_defaults_and_callback(monkeypatch, tmp_path):
     entry.model_training(args, epoch_end_callback=callback)
     assert callback.call_count == 3
     assert saved.call_count == 0
+    for result in (None, False):
+        callback = Mock(return_value=result)
+        entry.model_training(args, epoch_end_callback=callback)
+        assert callback.call_count == 3
+    train = Mock(return_value=({"loss": 1.0}, 1.0))
+    monkeypatch.setattr(entry, "train_epoch", train)
+    callback = Mock(side_effect=[None, True])
+    entry.model_training(args, epoch_end_callback=callback)
+    assert callback.call_count == train.call_count == 2
+    assert saved.call_count == 0
 
 
 def test_best_checkpoint_selection_and_ties(monkeypatch, tmp_path):
     from src.training.validation import BestValidation
     from src.training import validation
 
-    selector = BestValidation.__new__(BestValidation)
-    selector.run = tmp_path
-    selector.seed = 12
-    selector.loader = []
-    selector.metrics = []
-    selector.best = None
+    monkeypatch.setattr(validation, "evaluation_loader", lambda *a: [])
+    selector = BestValidation(tmp_path, Namespace(seed=10), dataset_path=tmp_path)
     scores = iter([3.0, 1.0, 1.0, 2.0, float("nan")])
 
     def evaluation(*a):

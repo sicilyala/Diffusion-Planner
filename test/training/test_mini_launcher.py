@@ -12,6 +12,7 @@ import pytest
 def launcher(tmp_path):
     root = tmp_path / "checkout with spaces"
     root.mkdir()
+    (root / "dataset").mkdir()
     subprocess.run(["git", "init", "--quiet", str(root)], check=True)
     entry = root / "mini_polit.sh"
     shutil.copyfile(
@@ -38,7 +39,7 @@ def test_exact_output_path_captures_both_streams_and_preserves_failure(launcher)
     target = root / "output/my run"
     env["TEST_TRAIN_EXIT"] = "7"
     result = subprocess.run(
-        ["bash", str(entry), "--output_path", str(target)],
+        ["bash", str(entry), "--dataset_path", "dataset", "--output_path", str(target)],
         cwd=root,
         env=env,
         text=True,
@@ -53,7 +54,7 @@ def test_exact_output_path_captures_both_streams_and_preserves_failure(launcher)
     assert f"--output_path\n{target}\n" in logged
     assert list(target.iterdir()) == [target / "run.log"]
     repeated = subprocess.run(
-        ["bash", str(entry), "--output_path", str(target)],
+        ["bash", str(entry), "--dataset_path", "dataset", "--output_path", str(target)],
         cwd=root,
         env=env,
         capture_output=True,
@@ -62,10 +63,16 @@ def test_exact_output_path_captures_both_streams_and_preserves_failure(launcher)
     assert (target / "run.log").read_text() == logged
 
 
-def test_default_output_created_once_by_shell(launcher):
+@pytest.mark.parametrize("epochs", [None, 17])
+def test_default_output_created_once_by_shell(launcher, epochs):
     root, entry, env = launcher
+    options = [] if epochs is None else ["--train_epochs", str(epochs)]
     result = subprocess.run(
-        ["bash", str(entry)], cwd=root, env=env, text=True, capture_output=True
+        ["bash", str(entry), "--dataset_path", "dataset", *options],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
     )
     assert result.returncode == 0
     runs = list((root / "output/training/mini_polit").iterdir())
@@ -73,3 +80,48 @@ def test_default_output_created_once_by_shell(launcher):
     assert len(runs[0].name) == 15
     assert (runs[0] / "run.log").read_text() == result.stdout
     assert f"--output_path\n{runs[0]}\n" in result.stdout
+    assert f"--train_epochs\n{200 if epochs is None else epochs}\n" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [],
+        ["--data_path", "raw"],
+        ["--dataset_path"],
+        ["--work_space", "."],
+        ["dataset"],
+    ],
+)
+def test_invalid_options_fail_before_environment_setup(launcher, options):
+    root, entry, env = launcher
+    result = subprocess.run(
+        ["bash", str(entry), *options],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 2
+    assert "activation" not in result.stdout
+    assert not (root / "output").exists()
+
+
+def test_output_cannot_write_into_input_dataset(launcher):
+    root, entry, env = launcher
+    result = subprocess.run(
+        [
+            "bash",
+            str(entry),
+            "--dataset_path",
+            "dataset",
+            "--output_path",
+            "dataset/run",
+        ],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 2
+    assert not (root / "dataset/run").exists()

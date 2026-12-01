@@ -157,6 +157,79 @@ python -m src.training.train_predictor --help
 python -m src.main
 ```
 
+### Mini Pilot: prepare once, train independently
+
+Run these commands from the repository root. First create a new dataset:
+
+```bash
+bash script/data_processing/prepare_mini.sh \
+  --output_path output/data_processing/prepare_mini/mini_v1
+```
+
+Then use that dataset for training, validation, and test evaluation:
+
+```bash
+bash script/training/mini_polit.sh \
+  --dataset_path output/data_processing/prepare_mini/mini_v1
+```
+
+Preprocessing reads `data/nuPlan/v1.1_mini` and `data/nuPlan/maps` by default.
+Use `--data_path` and `--map_path` to select other input directories. It splits
+scenes 70/15/15, selects one window per valid scene, and extracts 2 seconds of
+history and 8 seconds of future data. Its `--seed` defaults to 3407 and controls
+the split and window selection. CUDA is not required. The effective preprocessing
+configuration comes from `config/data_processing/prepare_mini.json`.
+
+The dataset contains `samples/`, `train_files.json`, `validation_files.json`,
+`test_files.json`, and the corresponding `<split>_scenes.json` records. File
+lists contain sample names relative to `samples/`. `args.json` records the seed,
+source paths, effective configuration, and feature dimensions. `summary.json`
+records scene counts, sample counts, statuses, and completion. Invalid scenes
+remain in the scene records with their failure reason. All three splits must
+contain usable samples before the dataset is complete; batch size is checked
+by training. Without `--output_path`, preprocessing creates
+`output/data_processing/prepare_mini/YYYYMMDD_HHMMSS`.
+
+Mini Pilot requires `--dataset_path`. It reads the completed dataset without
+changing it or opening the source databases or maps. It rejects missing samples,
+incomplete datasets, and feature dimensions that do not match the model. It does
+not run preprocessing. The same dataset can be used for several training runs.
+Changing the training seed does not change the saved split or selected windows.
+Outputs must be outside the input dataset, inside the repository, and outside
+`data/`. Each launcher creates a new output directory and refuses to overwrite
+an existing directory. Both launchers record stdout and stderr in `run.log`.
+
+Training defaults are a maximum of 200 epochs, batch size 16, learning rate
+0.0001, 8 data-loader workers, seed 3407, and physical GPU 0. Use `--train_epochs`, `--batch_size`,
+`--learning_rate`, `--num_workers`, `--seed`, and `--gpu_id` to change these
+settings. At least 2 epochs are required by the existing warmup schedule.
+`--output_path` selects an exact new run directory; its default is
+`output/training/mini_polit/YYYYMMDD_HHMMSS`. Normalization remains a training
+setting in `config/training/mini_polit.json`. Each run saves its effective
+arguments and a copy of the input dataset metadata in `args.json`.
+
+After each epoch, validation selects the EMA checkpoint with the lowest ego ADE;
+ties keep the earlier epoch. Early stopping ends training after 10 consecutive
+epochs in which neither total training loss nor validation ADE sets a new
+historical minimum. Either metric improving resets the counter; ties, FDE, and
+individual loss components do not reset it. The first epoch sets the baseline,
+so an unchanged run stops after epoch 11. At the end, including after early
+stopping, Mini Pilot reloads
+`checkpoints/best.pth`, checks its validation results, and evaluates the held-out
+test split once. Validation uses the training seed plus 2; test uses the training
+seed plus 3. `metrics.json` and `best.json` record validation results.
+`test_metrics.json` records test ADE, FDE, units in meters, sample count, best
+epoch, and evaluation seed. `summary.json` is complete only after training,
+validation verification, and test evaluation succeed. It also records
+`epochs_completed`, `stopped_early`, `early_stop_patience` (10), and `stop_reason`
+(`early_stopping` or `max_epochs`). These are open-loop
+trajectory metrics; closed-loop simulation uses the workflows below.
+
+Older combined Mini Pilot outputs have no prepared test samples. Create a new
+dataset with `prepare_mini.sh` before using the new training interface. Existing
+outputs and the general `data_processing/data_process.sh` workflow are retained.
+Use each launcher's `--help` to inspect its supported options.
+
 ### Closed-loop Evaluation
 - Download the model checkpoint from [Huggingface](https://huggingface.co/ZhengYinan2001/Diffusion-Planner) repository. Download, two files under `checkpoints` directory. 
 ```bash

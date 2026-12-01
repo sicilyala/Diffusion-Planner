@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Usage: bash script/training/mini_polit.sh
+# Usage: bash script/training/mini_polit.sh --dataset_path output/data_processing/prepare_mini/example
 set -euo pipefail
 WORKSPACE_ROOT="$(git rev-parse --show-toplevel)"
-DATA_PATH="data/nuPlan/v1.1_mini"
-MAP_PATH="data/nuPlan/maps"
+DATASET_PATH=""
 OUTPUT_PATH=""
-TRAIN_EPOCHS=5
-BATCH_SIZE=8
+TRAIN_EPOCHS=200
+BATCH_SIZE=16
 LEARNING_RATE=0.0001
-NUM_WORKERS=2
+NUM_WORKERS=8
 SEED=3407
 GPU_ID=0
 while (($#)); do
@@ -16,26 +15,26 @@ while (($#)); do
 	--help)
 		cat <<'HELP'
 Usage: bash script/training/mini_polit.sh [named options]
-Split all mini scenes 70/15/15; select one window per valid scene; train on train windows; select best EMA by validation ADE.
---data_path PATH       Raw mini databases (default: data/nuPlan/v1.1_mini)
---map_path PATH        Source maps (default: data/nuPlan/maps)
+Train a prepared mini dataset; select best EMA by validation ADE; evaluate the test split once.
+Stop after 10 consecutive epochs without a new best training loss or validation ADE.
+--dataset_path PATH    Completed prepare_mini dataset directory (required)
 --output_path PATH     Exact new run directory (default: output/training/mini_polit/YYYYMMDD_HHMMSS)
---train_epochs INT    Epochs (default: 5)
---batch_size INT      Batch size (default: 8)
+--train_epochs INT    Maximum epochs (default: 200)
+--batch_size INT      Batch size (default: 16)
 --learning_rate FLOAT Learning rate (default: 0.0001)
---num_workers INT     DataLoader workers (default: 2)
+--num_workers INT     DataLoader workers CPU (default: 8)
 --seed INT            Random seed (default: 3407)
 --gpu_id INT          Physical CUDA device (default: 0)
 HELP
 		exit 0
 		;;
-	--data_path | --map_path | --output_path | --train_epochs | --batch_size | --learning_rate | --num_workers | --seed | --gpu_id)
+	--dataset_path | --output_path | --train_epochs | --batch_size | --learning_rate | --num_workers | --seed | --gpu_id)
 		[[ $# -ge 2 && -n "$2" && "$2" != --* ]] || {
 			echo "Missing value for $1" >&2
 			exit 2
 		}
 		case "$1" in
-		--data_path) DATA_PATH="$2" ;; --map_path) MAP_PATH="$2" ;;
+		--dataset_path) DATASET_PATH="$2" ;;
 		--output_path) OUTPUT_PATH="$2" ;; --train_epochs) TRAIN_EPOCHS="$2" ;;
 		--batch_size) BATCH_SIZE="$2" ;; --learning_rate) LEARNING_RATE="$2" ;;
 		--num_workers) NUM_WORKERS="$2" ;; --seed) SEED="$2" ;; --gpu_id) GPU_ID="$2" ;;
@@ -48,6 +47,10 @@ HELP
 		;;
 	esac
 done
+[[ -n "$DATASET_PATH" ]] || {
+	echo '--dataset_path is required; run script/data_processing/prepare_mini.sh first' >&2
+	exit 2
+}
 for value in "$TRAIN_EPOCHS" "$BATCH_SIZE"; do
 	[[ "$value" =~ ^[0-9]+$ && "$value" -gt 0 ]] || {
 		echo 'Epochs and batch size must be positive integers' >&2
@@ -69,6 +72,11 @@ done
 	exit 2
 }
 cd "$WORKSPACE_ROOT"
+DATASET_PATH="$(realpath -m -- "$DATASET_PATH")"
+[[ -d "$DATASET_PATH" ]] || {
+	echo "Dataset directory does not exist: $DATASET_PATH" >&2
+	exit 2
+}
 OUTPUT_PATH="${OUTPUT_PATH:-output/training/mini_polit/$(date +%Y%m%d_%H%M%S)}"
 OUTPUT_PATH="$(realpath -m -- "$OUTPUT_PATH")"
 case "$OUTPUT_PATH/" in
@@ -79,6 +87,12 @@ case "$OUTPUT_PATH/" in
 "$WORKSPACE_ROOT/"?*) ;;
 *)
 	echo 'Output must be a directory inside the repository' >&2
+	exit 2
+	;;
+esac
+case "$OUTPUT_PATH/" in
+"$DATASET_PATH/"*)
+	echo 'Output must be outside the input dataset' >&2
 	exit 2
 	;;
 esac
@@ -93,6 +107,6 @@ export PYTHONPATH="$WORKSPACE_ROOT/src:$WORKSPACE_ROOT${PYTHONPATH:+:$PYTHONPATH
 export CUDA_VISIBLE_DEVICES="$GPU_ID"
 export PYTHONUNBUFFERED=1
 python -m src.training.mini_polit --work_space "$WORKSPACE_ROOT" \
-	--data_path "$DATA_PATH" --map_path "$MAP_PATH" --output_path "$OUTPUT_PATH" \
+	--dataset_path "$DATASET_PATH" --output_path "$OUTPUT_PATH" \
 	--train_epochs "$TRAIN_EPOCHS" --batch_size "$BATCH_SIZE" \
 	--learning_rate "$LEARNING_RATE" --num_workers "$NUM_WORKERS" --seed "$SEED" --gpu_id "$GPU_ID"

@@ -1,97 +1,58 @@
-import json
+"""Training model and logger regression tests."""
+
 from pathlib import Path
-import sqlite3
 
 import pytest
 
-from src.training.mini_polit import (
-    mirror_maps,
-    read_connection,
-    readonly_sdk,
-    select_scenes,
-)
 
+@pytest.mark.parametrize("epochs", [None, 17])
+def test_mini_epoch_default_and_override(monkeypatch, epochs):
+    from src.training.mini_polit import get_args
 
-def make_database(path: Path) -> None:
-    connection = sqlite3.connect(path)
-    connection.executescript("""CREATE TABLE log(token BLOB, location TEXT);
-        CREATE TABLE scene(token BLOB, log_token BLOB);
-        CREATE TABLE lidar_pc(token BLOB, scene_token BLOB, timestamp INTEGER);
-        INSERT INTO log VALUES (X'01', 'las_vegas');""")
-    for scene in range(20):
-        token = scene.to_bytes(2, "big")
-        connection.execute("INSERT INTO scene VALUES (?, ?)", (token, b"\x01"))
-        for frame in range(401 if scene else 10):
-            connection.execute(
-                "INSERT INTO lidar_pc VALUES (?, ?, ?)",
-                (
-                    (scene * 1000 + frame).to_bytes(4, "big"),
-                    token,
-                    scene * 30_000_000 + frame * 50_000,
-                ),
-            )
-    connection.commit()
-    connection.close()
-
-
-def test_splits_are_disjoint_reproducible_and_windows_stay_inside_scene(tmp_path):
-    make_database(tmp_path / "sample.db")
-    scenes = select_scenes(tmp_path, 3407, [0.7, 0.15, 0.15])
-    assert scenes == select_scenes(tmp_path, 3407, [0.7, 0.15, 0.15])
-    sets = [
-        {s["scene_token"] for s in scenes if s["split"] == split}
-        for split in ("train", "validation", "test")
+    argv = [
+        "mini_polit",
+        "--work_space",
+        ".",
+        "--dataset_path",
+        "dataset",
+        "--output_path",
+        "output/run",
     ]
-    assert list(map(len, sets)) == [14, 3, 3]
-    assert len(set.union(*sets)) == 20
-    assert not (sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
-    assert sum(s["window"] is None for s in scenes) == 1
-    for scene in scenes:
-        if scene["window"]:
-            assert scene["scene_start_us"] <= scene["window"]["start_us"]
-            assert scene["window"]["end_us"] <= scene["scene_end_us"]
+    if epochs is not None:
+        argv.extend(["--train_epochs", str(epochs)])
+    monkeypatch.setattr("sys.argv", argv)
+    assert get_args().train_epochs == (200 if epochs is None else epochs)
 
 
-def test_connections_reject_writes_including_sdk(tmp_path):
-    path = tmp_path / "sample.db"
-    make_database(path)
-    connection = read_connection(path)
-    with pytest.raises(sqlite3.OperationalError, match="readonly"):
-        connection.execute("DELETE FROM scene")
-    connection.close()
-    with readonly_sdk():
-        connection = sqlite3.connect(str(path))
-        with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            connection.execute("DELETE FROM scene")
-        connection.close()
-    assert len(select_scenes(tmp_path, 3407, [0.7, 0.15, 0.15])) == 20
+def test_model_arguments_use_prepared_inputs_and_separate_run(
+    prepared_dataset, tmp_path
+):
+    from argparse import Namespace
+    from src.training.mini_polit import model_arguments
+    from src.data_processing.mini_dataset import read_dataset
 
-
-def test_map_reference_directory_keeps_locks_outside_source(tmp_path):
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "city" / "v1").mkdir(parents=True)
-    (source / "city" / "v1" / "map.gpkg").write_bytes(b"map")
-    (source / "maps.json").write_text(json.dumps({"city": {"version": "v1"}}))
-    target = tmp_path / "references"
-    mirror_maps(source, target, "maps")
-    (target / ".maplocks").mkdir()
-    assert (target / "city/v1/map.gpkg").read_bytes() == b"map"
-    assert not (source / ".maplocks").exists()
-
-
-def test_real_mini_allocation_and_reproducibility():
-    data_path = Path(__file__).resolve().parents[2] / "data/nuPlan/v1.1_mini"
-    if not data_path.exists():
-        pytest.skip("Local mini data unavailable")
-    first = select_scenes(data_path, 3407, [0.7, 0.15, 0.15])
-    assert len(first) == 1364
-    assert [
-        sum(s["split"] == split for s in first)
-        for split in ("train", "validation", "test")
-    ] == [954, 205, 205]
-    assert len({(s["database"], s["scene_token"]) for s in first}) == 1364
-    assert first == select_scenes(data_path, 3407, [0.7, 0.15, 0.15])
+    dataset, _ = prepared_dataset
+    root = Path(__file__).resolve().parents[2]
+    args = Namespace(
+        work_space=str(root),
+        dataset_path=str(dataset),
+        seed=99,
+        batch_size=8,
+        train_epochs=5,
+        learning_rate=1e-4,
+        num_workers=0,
+    )
+    run = tmp_path / "run"
+    model_args = model_arguments(
+        args, run, dict(normalization_file="config/normalization.json")
+    )
+    assert model_args.train_set == str(dataset / "samples")
+    assert model_args.train_set_list == str(dataset / "train_files.json")
+    assert model_args.save_dir == str(run)
+    assert model_args.seed == 99
+    assert model_args.train_epochs == 5
+    assert model_args.warm_up_epoch == 2
+    assert read_dataset(dataset, vars(model_args))[0]["seed"] == 3407
 
 
 def test_training_defaults_construct_model_without_guidance():

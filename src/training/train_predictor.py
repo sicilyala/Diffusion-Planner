@@ -122,6 +122,7 @@ def get_args(argv=None):
 
 
 def model_training(args, *, epoch_end_callback=None):
+    """Train; a callback returning True stops single-process training."""
 
     # init ddp
     global_rank, rank, _ = ddp.ddp_setup_universal(True, args)
@@ -234,7 +235,7 @@ def model_training(args, *, epoch_end_callback=None):
             wandb_logger.log_metrics({f"lr/{k}": v for k, v in lr_dict.items()}, step=epoch + 1)
 
             if epoch_end_callback is not None:
-                epoch_end_callback(
+                stop_training = epoch_end_callback(
                     epoch=epoch,
                     model=diffusion_planner,
                     ema=model_ema,
@@ -244,6 +245,8 @@ def model_training(args, *, epoch_end_callback=None):
                     losses=train_loss,
                     args=args,
                 )
+                if stop_training is True:
+                    break
             elif (epoch + 1) % args.save_utd == 0:
                 # save model at the end of epoch
                 save_model(

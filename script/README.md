@@ -1,3 +1,4 @@
 # User workflows
 
-- `training/mini_polit.sh`: Split nuPlan mini scenes, select one window per valid scene, preprocess train and validation windows, and select the best EMA model on one GPU.
+- `data_processing/prepare_mini.sh`: Split nuPlan mini scenes and prepare reusable training, validation, and test samples without CUDA.
+- `training/mini_polit.sh`: Train a prepared mini dataset on one GPU, select the best EMA model by validation ADE, and evaluate the test split.
